@@ -187,3 +187,6 @@ pyrightconfig.json
 .sisyphus/
 
 .worktrees/
+
+# Vercel CLI 本地项目绑定
+.vercel/
