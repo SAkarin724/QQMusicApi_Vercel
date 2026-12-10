@@ -1,0 +1,33 @@
+# Vercel 上传范围: 只保留运行所需的源码与依赖清单.
+
+# 排除 pyproject.toml 与 uv.lock, 使 Vercel 只按根 requirements.txt 安装运行时依赖.
+pyproject.toml
+uv.lock
+
+# 本地环境与敏感配置, 禁止上传.
+.env
+.env.*
+web/accounts.toml
+web/data
+
+# 开发与构建工具, 运行时不使用.
+.git
+.github
+.agents
+.venv
+.tools
+.vercel
+docs
+assets
+examples
+scripts
+tests
+web/tests
+web/requirements.txt
+web/Dockerfile
+web/docker-compose.example.yml
+prek.toml
+cliff.toml
+zensical.toml
+.markdownlint-cli2.yaml
+site

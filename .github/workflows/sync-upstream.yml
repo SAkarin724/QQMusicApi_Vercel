@@ -1,0 +1,66 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/L-1124/QQMusicApi.git
+          git fetch upstream main
+          if ! git merge --no-edit upstream/main; then
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9  # v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Refresh Vercel requirements
+        run: >
+          uv export --frozen --no-default-groups --group web
+          --no-hashes --no-emit-project --output-file requirements.txt
+
+      - name: Push merged upstream
+        run: |
+          if ! git diff --quiet -- requirements.txt; then
+            git add requirements.txt
+            git commit -m "🧹 chore(vercel): 同步上游依赖"
+          fi
+          git push origin main
+
+      - name: Report conflicts
+        if: failure()
+        run: |
+          {
+            echo "## 上游同步失败"
+            echo ""
+            echo "需手动解决冲突后重新触发本工作流. 冲突文件:"
+            echo ""
+            echo '```'
+            cat "$RUNNER_TEMP/conflicts.txt" 2>/dev/null || echo "无法列出冲突文件, 请查看工作流日志"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
