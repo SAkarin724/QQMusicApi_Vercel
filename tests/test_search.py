@@ -3,7 +3,7 @@
 import pytest
 
 from qqmusic_api import Client
-from qqmusic_api.models.search import SearchSelector
+from qqmusic_api.models.search import SearchByTypeResponse, SearchSelector
 from qqmusic_api.modules.search import SearchType
 
 SEARCH_TYPE_RESULT_FIELDS = {
@@ -98,3 +98,44 @@ async def test_search_by_type_iter_items(client: Client) -> None:
     req = client.search.search_by_type("周杰伦", search_type=SearchType.SONG, num=5)
     songs = [song async for song in req.iter_items(limit=10)]
     assert len(songs) > 5
+
+
+@pytest.mark.core
+def test_search_by_type_tolerates_partial_payload() -> None:
+    """测试搜索响应缺少可选分类与展示字段时仍可解析."""
+    payload = {
+        "meta": {"searchid": "s", "perpage": 10, "nextpage": -1, "estimate_sum": 1, "sum": 1},
+        "body": {
+            "item_song": [
+                {
+                    "id": 1,
+                    "mid": "mid",
+                    "name": "name",
+                    "type": 1,
+                    "singer": [],
+                    "album": {},
+                    "mv": {},
+                    "file": {},
+                    "pay": {},
+                    "interval": 10,
+                    "vs": [],
+                    "vi": [],
+                    "search_title": "name",
+                    "title_main": "name",
+                    "newStatus": 2,
+                    "hotness": {},
+                    "relatedword_group": {},
+                }
+            ],
+            "multi_extern_info": {"selectors": [[{"name": "默认"}]]},
+        },
+    }
+
+    result = SearchByTypeResponse.model_validate(payload)
+
+    assert result.song[0].fav_show == ""
+    assert result.song[0].vf == []
+    assert result.song[0].index_album == 0
+    assert result.singer == []
+    assert result.selectors[0][0].id == 0
+    assert result.selectors[0][0].type == 0
