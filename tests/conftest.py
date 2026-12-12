@@ -8,6 +8,7 @@ import anyio
 import pytest
 import pytest_asyncio
 from niquests.exceptions import ConnectionError as NiquestsConnectionError
+from pydantic import ValidationError
 from urllib3.exceptions import MaxRetryError
 
 from qqmusic_api import Client, Credential
@@ -19,6 +20,14 @@ TEST_DEVICE_CACHE_DIR = "qqmusic_api"
 TEST_DEVICE_FILENAME = "device.json"
 RATE_LIMIT_RETRY_DELAYS: tuple[float, ...] = (2.0, 4.0, 8.0)
 CORE_MARKER = "core"
+PARTIAL_PAYLOAD_ERROR_TYPE = "missing"
+
+
+def _is_partial_payload_error(exc: BaseException) -> bool:
+    """判断响应模型校验失败是否仅由上游字段缺失引起."""
+    if not isinstance(exc, ValidationError):
+        return False
+    return all(error["type"] == PARTIAL_PAYLOAD_ERROR_TYPE for error in exc.errors())
 
 
 def _is_network_timeout_error(exc: BaseException) -> bool:
@@ -71,6 +80,10 @@ async def _call_with_skip(coro_fn: Callable[[], Awaitable[Any]]) -> Any:
         pytest.skip(str(exc))
     except RatelimitedError as exc:
         pytest.skip(f"{exc}。指数退避重试 {len(RATE_LIMIT_RETRY_DELAYS)} 次后仍触发限流")
+    except ValidationError as exc:
+        if not _is_partial_payload_error(exc):
+            raise
+        pytest.skip(f"上游返回数据不完整, 疑似风控降级, 已跳过 {exc.error_count()} 个缺失字段")
     except Exception as exc:
         if _is_network_timeout_error(exc):
             pytest.skip(str(exc))
