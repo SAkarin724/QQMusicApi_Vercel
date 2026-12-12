@@ -20,6 +20,9 @@ print(
             "app_type": type(index.app).__name__,
             "routes": [route.path for route in index.app.routes],
             "security_enabled": settings.security.enabled,
+            "cors_enabled": settings.security.cors_enabled,
+            "cors_allow_origins": settings.security.cors_allow_origins,
+            "cors_allow_credentials": settings.security.cors_allow_credentials,
             "store_path": settings.credential.store.path,
             "device_path": settings.client.device_path,
         }
@@ -49,7 +52,11 @@ def test_vercel_entrypoint_uses_writable_runtime_dir(tmp_path: Path) -> None:
     assert payload["app_type"] == "FastAPI"
     assert "/" in payload["routes"]
     assert "/openapi.json" in payload["routes"]
+    assert "/img" in payload["routes"]
     assert payload["security_enabled"] is False
+    assert payload["cors_enabled"] is True
+    assert payload["cors_allow_origins"] == ["*"]
+    assert payload["cors_allow_credentials"] is False
     assert Path(payload["store_path"]) == tmp_path / "credentials.sqlite3"
     assert Path(payload["device_path"]) == tmp_path / "device.json"
     assert tmp_path.is_dir()

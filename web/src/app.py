@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import qqmusic_api
@@ -25,6 +25,7 @@ from .core.credential_store import ACCOUNT_CONFIG_FILE, CredentialStore, load_ac
 from .core.deps import WebServices
 from .core.error_mapping import HTTP_ERROR_MESSAGES as _HTTP_ERROR_MESSAGES
 from .core.error_mapping import api_exception_status_code as _base_api_exception_status_code
+from .core.image_proxy import fetch_image, resolve_image_url
 from .core.response import ErrorResponse, error_response
 from .core.security import apply_security_middleware, configure_security
 from .routes import ROUTES
@@ -253,5 +254,16 @@ def create_app() -> FastAPI:
 
     include_routes(app, ROUTES)
     _patch_openapi_schema_descriptions(app)
+
+    @app.get("/img", include_in_schema=False)
+    async def image_proxy(url: str = "") -> Response:
+        """转发白名单图床的图片字节, 给浏览器补齐跨域取图能力."""
+        target = resolve_image_url(url)
+        body, content_type = await fetch_image(target)
+        return Response(
+            content=body,
+            media_type=content_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     return app

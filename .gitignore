@@ -190,3 +190,6 @@ pyrightconfig.json
 
 # Vercel CLI 本地项目绑定
 .vercel/
+
+# 本地 Agent 变更记录（仅本地保留）
+/AGENT_CHANGES.md

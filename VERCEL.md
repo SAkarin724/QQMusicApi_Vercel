@@ -103,6 +103,14 @@ curl -H "Cookie: musicid=<musicid>; musickey=<musickey>" \
 
 `index.py` 仅在检测到 Vercel 平台的 `VERCEL` 环境变量时写入上述默认值，且使用 `setdefault`，Dashboard 中的设置始终优先。
 
+### CORS 默认值（不依赖环境变量）
+
+`index.py` 在 Vercel 上还会**默认开启跨域**（`cors_enabled = true`、`cors_allow_origins = ["*"]`、`cors_allow_credentials = false`），供浏览器端工具（如 `EXEC_WIKI-BGM` 的专辑导入）直接调用。这两个字段名含下划线，环境变量表达不了，所以这组默认值由入口直接写入配置对象：
+
+* 不需要（也不会）配置 `QQMUSIC_SECURITY`；入口不注入任何与环境变量同名的组覆盖。
+* 只在「完全没有配置 CORS」时套用：你自己设了 `cors_enabled` / `cors_allow_origins`（例如用下文的 `QQMUSIC_SECURITY` JSON），入口不会覆盖。
+* 因为不经过环境变量，Vercel 上没法用配置把 CORS 关掉或换成白名单；要改就改入口代码，或改用非 Vercel 部署。
+
 ### 环境变量命名限制
 
 Web 配置来自 pydantic-settings，嵌套字段用 `_` 拼接为变量名（例如 `QQMUSIC_CREDENTIAL_STORE_PATH` 对应 `credential.store.path`）。但字段名本身含下划线时（如 `device_path`、`cors_enabled`），逐级变量名无法被正确拆分，需要改用 **JSON 整组覆盖** 对应的一级配置组。

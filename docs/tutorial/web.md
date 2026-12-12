@@ -77,3 +77,21 @@ curl "http://localhost:8000/song/123456/detail"
 ```bash
 curl "http://localhost:8000/song/123456/lyric?trans=true"
 ```
+
+## 7. 封面图代理
+
+专辑封面所在的图床（腾讯 `y.gtimg.cn` 等）不返回 CORS 头，浏览器里的前端拿不到图片字节，只能显示、不能读取。`/img` 替调用方取回图片并原样返回：
+
+```bash
+curl "http://localhost:8080/img?url=https%3A%2F%2Fy.gtimg.cn%2Fmusic%2Fphoto_new%2FT002R1500x1500M000004PS4Jr0xVExY.jpg" -o cover.jpg
+```
+
+| 项目 | 行为 |
+| --- | --- |
+| 允许的域名 | 仅 `y.gtimg.cn`、`imgcache.gtimg.cn` |
+| 协议与重定向 | 仅 `https`，且不跟随重定向（白名单无法被 3xx 绕开） |
+| 体积上限 | 8 MiB，超过返回 `413` |
+| 返回 | 图片字节 + 上游 `Content-Type` + `Cache-Control: public, max-age=86400` |
+| 失败 | `400` 缺参或地址非法、`403` 域名不在白名单、`502`/`504` 上游异常或超时 |
+
+该接口不出现在 OpenAPI 文档里（`include_in_schema=False`），因为它不是 QQ 音乐的业务接口，只是一个给浏览器补跨域取图能力的转发。Vercel 部署（`index.py`）默认开启 CORS（`Access-Control-Allow-Origin: *`），便于浏览器端工具直接调用。

@@ -3,9 +3,11 @@
 import asyncio
 
 import pytest
+from fastapi import HTTPException
 
 from web.src.core.cache import MemoryBackend, cached_response, parse_failure_status
 from web.src.core.credential_pool import _credential_refresh_lock, _credential_refresh_locks
+from web.src.core.image_proxy import resolve_image_url
 from web.src.core.security import AccessPolicy, InMemoryConcurrencyLimiter, InMemoryRateLimiter
 
 # Credential refresh lock
@@ -121,3 +123,34 @@ def test_access_policy_denylist_blocks_listed_ip() -> None:
     policy = AccessPolicy(ip_list_mode="denylist", ip_allowlist=[], ip_denylist=["10.0.0.1"])
     assert policy.allows("10.0.0.1") is False
     assert policy.allows("192.168.1.1") is True
+
+
+# image_proxy
+
+
+def test_image_proxy_keeps_query_and_drops_fragment() -> None:
+    """测试封面转发接受白名单地址, 保留查询参数并去掉片段标识."""
+    url = resolve_image_url("https://y.gtimg.cn/music/photo_new/T002R1500x1500M000004PS4Jr0xVExY.jpg?v=1#cover")
+
+    assert url == "https://y.gtimg.cn/music/photo_new/T002R1500x1500M000004PS4Jr0xVExY.jpg?v=1"
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected_status"),
+    [
+        ("", 400),
+        ("   ", 400),
+        ("http://y.gtimg.cn/a.jpg", 400),
+        ("https://[::1/a.jpg", 400),
+        ("https://evil.example.com/a.jpg", 403),
+        ("https://localhost/a.jpg", 403),
+        ("https://169.254.169.254/latest/meta-data/", 403),
+        ("https://y.gtimg.cn.evil.example.com/a.jpg", 403),
+    ],
+)
+def test_image_proxy_rejects_unsupported_urls(raw_url: str, expected_status: int) -> None:
+    """测试封面转发拒绝空地址, 非 https 与白名单外主机."""
+    with pytest.raises(HTTPException) as exc_info:
+        resolve_image_url(raw_url)
+
+    assert exc_info.value.status_code == expected_status
