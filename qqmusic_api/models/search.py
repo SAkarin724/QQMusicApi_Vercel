@@ -38,7 +38,7 @@ class SongSearch(Song):
     hotness_desc: str = ""
     vec_hotness: list[dict[str, Any]] = Field(default_factory=list)
     content: str = ""
-    new_status: int = Field(validation_alias="newStatus")
+    new_status: int = Field(default=0, validation_alias="newStatus")
     protect: int = 0
     relatedword_group: dict[str, Any] = Field()
 
@@ -83,7 +83,7 @@ class AlbumSearch(Album):
     hotness: dict[str, Any]
     hotness_desc: str = ""
     label_new: dict[str, Any]
-    audio_play: RankingInfo
+    audio_play: RankingInfo | None = None
     pic: str
     pic_icon: str = ""
     singer: str
@@ -116,9 +116,9 @@ class SingerSearch(Singer):
     """
 
     pic: str = Field(validation_alias="singerPic")
-    song_num: int = Field(0, validation_alias="songNum")
-    album_num: int = Field(0, validation_alias="albumNum")
-    mv_num: int = Field(0, validation_alias="mvNum")
+    song_num: int = Field(default=0, validation_alias="songNum")
+    album_num: int = Field(default=0, validation_alias="albumNum")
+    mv_num: int = Field(default=0, validation_alias="mvNum")
     subtitle: str
 
 
@@ -185,7 +185,7 @@ class SearchSelector(Response):
     """
 
     id: int = 0
-    name: str
+    name: str = ""
     type: int = 0
 
 
@@ -210,11 +210,11 @@ class SearchByTypeResponse(Response):
         selectors: 搜索筛选器列表.
     """
 
-    searchid: str = Field(json_schema_extra={"jsonpath": "$.meta.searchid"})
-    perpage: int = Field(json_schema_extra={"jsonpath": "$.meta.perpage"})
-    nextpage: int = Field(json_schema_extra={"jsonpath": "$.meta.nextpage"})
-    estimate_sum: int = Field(json_schema_extra={"jsonpath": "$.meta.estimate_sum"})
-    total_num: int = Field(json_schema_extra={"jsonpath": "$.meta.sum"})
+    searchid: str = Field(default="", json_schema_extra={"jsonpath": "$.meta.searchid"})
+    perpage: int = Field(default=0, json_schema_extra={"jsonpath": "$.meta.perpage"})
+    nextpage: int = Field(default=-1, json_schema_extra={"jsonpath": "$.meta.nextpage"})
+    estimate_sum: int = Field(default=0, json_schema_extra={"jsonpath": "$.meta.estimate_sum"})
+    total_num: int = Field(default=0, json_schema_extra={"jsonpath": "$.meta.sum"})
     song: list[SongSearch] = Field(
         default_factory=list,
         json_schema_extra={"jsonpath": "$.body.item_song"},
