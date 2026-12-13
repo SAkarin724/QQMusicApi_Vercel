@@ -7,10 +7,15 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: sync-upstream
   cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/L-1124/QQMusicApi.git
+  CONFLICT_BRANCH: sync/upstream
 
 jobs:
   sync:
@@ -23,28 +28,37 @@ jobs:
           fetch-depth: 0
 
       - name: Merge upstream
+        id: merge
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git remote add upstream https://github.com/L-1124/QQMusicApi.git
+          git remote add upstream "$UPSTREAM_REPO"
           git fetch upstream main
-          if ! git merge --no-edit upstream/main; then
-            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
-            exit 1
+          if git merge --no-edit upstream/main; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
+          # 冲突时不让本工作流红掉: 记下冲突文件、退回干净状态, 由下一步开 PR 交给人工合并
+          echo "conflict=true" >> "$GITHUB_OUTPUT"
+          git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+          git merge --abort || true
+
       - name: Install uv
+        if: steps.merge.outputs.conflict == 'false'
         uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9  # v7
         with:
           enable-cache: true
           python-version: "3.12"
 
       - name: Refresh Vercel requirements
+        if: steps.merge.outputs.conflict == 'false'
         run: >
           uv export --frozen --no-default-groups --group web
           --no-hashes --no-emit-project --output-file requirements.txt
 
       - name: Push merged upstream
+        if: steps.merge.outputs.conflict == 'false'
         run: |
           if ! git diff --quiet -- requirements.txt; then
             git add requirements.txt
@@ -52,15 +66,100 @@ jobs:
           fi
           git push origin main
 
-      - name: Report conflicts
-        if: failure()
+      - name: Open conflict pull request
+        id: pr
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+
+          upstream_sha=$(git rev-parse --short upstream/main)
+          git fetch origin "$CONFLICT_BRANCH" --quiet || true
+          open_pr=$(gh pr list --head "$CONFLICT_BRANCH" --state open --json url --jq '.[0].url // empty')
+
+          # 分支上如果已经有人手写的提交(不再是 upstream 的祖先), 就不再覆盖它,
+          # 免得把人正在解决的冲突冲掉; 只在 PR 里提示一句。
+          if git rev-parse -q --verify "origin/$CONFLICT_BRANCH" >/dev/null \
+            && ! git merge-base --is-ancestor "origin/$CONFLICT_BRANCH" upstream/main; then
+            echo "::warning::$CONFLICT_BRANCH 上已有非自动化提交, 未覆盖该分支"
+            if [ -n "$open_pr" ]; then
+              gh pr comment "$open_pr" --body "上游又更新到 \`$upstream_sha\`, 但 \`$CONFLICT_BRANCH\` 上已有你的提交, 工作流没有覆盖它。处理完当前冲突后可以手动重跑本工作流。"
+            fi
+            {
+              echo "## 上游同步冲突: 审查分支上已有人工提交"
+              echo ""
+              echo "未覆盖 \`$CONFLICT_BRANCH\`; 现有 PR: ${open_pr:-无}"
+              echo ""
+              echo "冲突文件:"
+              echo ""
+              echo '```'
+              cat "$RUNNER_TEMP/conflicts.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "pr_url=${open_pr}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 让审查分支始终指向最新上游 tip, PR 由 GitHub 自己标成有冲突。
+          git checkout -B "$CONFLICT_BRANCH" upstream/main
+          git push --force origin "$CONFLICT_BRANCH"
+
+          title="🧹 chore(upstream): 同步上游 $upstream_sha（存在冲突，待人工合并）"
           {
-            echo "## 上游同步失败"
+            echo "自动同步上游 [L-1124/QQMusicApi](https://github.com/L-1124/QQMusicApi) 时发现冲突, 需要人工合并。"
             echo ""
-            echo "需手动解决冲突后重新触发本工作流. 冲突文件:"
+            echo "## 冲突文件"
+            echo ""
+            sed 's/.*/- `&`/' "$RUNNER_TEMP/conflicts.txt"
+            echo ""
+            echo "## 上游新增提交"
+            echo ""
+            git log --oneline --no-decorate "origin/main..upstream/main" | head -30 | sed 's/^/- /'
+            echo ""
+            echo "## 怎么处理"
+            echo ""
+            echo "分支 \`$CONFLICT_BRANCH\` 直接指向上游 tip, 所以 GitHub 会把本 PR 标成有冲突: 用 **Resolve conflicts** 在网页上改完即可; 也可以拉到本地合并:"
+            echo ""
+            echo '```bash'
+            echo "git fetch origin $CONFLICT_BRANCH"
+            echo "git switch main"
+            echo "git merge origin/$CONFLICT_BRANCH   # 在这里解决冲突"
+            echo "git push origin main"
+            echo '```'
+            echo ""
+            echo "合并完成后本 PR 会显示为已合并, 可以顺手删掉 \`$CONFLICT_BRANCH\`。"
+            echo ""
+            echo "> 本 PR 由 \`Sync upstream\` 工作流自动创建/更新; 用 \`GITHUB_TOKEN\` 创建的 PR 不会触发其它工作流, 需要跑 CI 请手动 rerun。"
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          closed_pr=$(gh pr list --head "$CONFLICT_BRANCH" --state closed --json number,mergedAt \
+            --jq '.[] | select(.mergedAt == null) | .number' | head -1)
+          if [ -n "$open_pr" ]; then
+            gh pr edit "$open_pr" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          elif [ -n "$closed_pr" ]; then
+            gh pr reopen "$closed_pr"
+            gh pr edit "$closed_pr" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+            open_pr=$(gh pr view "$closed_pr" --json url --jq .url)
+          else
+            open_pr=$(gh pr create --base main --head "$CONFLICT_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md")
+          fi
+          echo "pr_url=$open_pr" >> "$GITHUB_OUTPUT"
+
+      - name: Report conflict
+        if: steps.merge.outputs.conflict == 'true'
+        run: |
+          echo "::warning::上游同步发现冲突, 已开 PR 等待审查"
+          {
+            echo "## 上游同步发现冲突"
+            echo ""
+            echo "已把上游 tip 推到 \`$CONFLICT_BRANCH\` 并准备好 PR, 请在 PR 里解决冲突后合并。"
+            echo ""
+            echo "PR: ${{ steps.pr.outputs.pr_url }}"
+            echo ""
+            echo "冲突文件:"
             echo ""
             echo '```'
-            cat "$RUNNER_TEMP/conflicts.txt" 2>/dev/null || echo "无法列出冲突文件, 请查看工作流日志"
+            cat "$RUNNER_TEMP/conflicts.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
