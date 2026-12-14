@@ -9,6 +9,7 @@ from web.src.core.cache import MemoryBackend, cached_response, parse_failure_sta
 from web.src.core.credential_pool import _credential_refresh_lock, _credential_refresh_locks
 from web.src.core.image_proxy import resolve_image_url
 from web.src.core.security import AccessPolicy, InMemoryConcurrencyLimiter, InMemoryRateLimiter
+from web.src.core.share_link import parse_share_target, validate_share_url
 
 # Credential refresh lock
 
@@ -154,3 +155,83 @@ def test_image_proxy_rejects_unsupported_urls(raw_url: str, expected_status: int
         resolve_image_url(raw_url)
 
     assert exc_info.value.status_code == expected_status
+
+
+# share_link
+
+
+@pytest.mark.parametrize(
+    "raw_url",
+    [
+        "https://y.qq.com/n/ryqq_v2/albumDetail/74672140",
+        "https://c6.y.qq.com/base/fcgi-bin/u?__=M32Gfbg0RL0a",
+        "https://c.y.qq.com/base/fcgi-bin/u?__=M32Gfbg0RL0a",
+        "https://i2.y.qq.com/n3/other/pages/details/album.html?albumId=1#frag",
+    ],
+)
+def test_share_link_accepts_qq_music_hosts(raw_url: str) -> None:
+    """测试分享解析接受 QQ 音乐各子域并去掉片段标识."""
+    assert "#" not in validate_share_url(raw_url)
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected_status"),
+    [
+        ("", 400),
+        ("   ", 400),
+        ("http://c6.y.qq.com/base/fcgi-bin/u?__=x", 400),
+        ("https://evil.example.com/base/fcgi-bin/u?__=x", 403),
+        ("https://y.qq.com.evil.example.com/albumDetail/74672140", 403),
+        ("https://localhost/albumDetail/74672140", 403),
+    ],
+)
+def test_share_link_rejects_unsupported_urls(raw_url: str, expected_status: int) -> None:
+    """测试分享解析拒绝空地址, 非 https 与非 QQ 音乐域名."""
+    with pytest.raises(HTTPException) as exc_info:
+        validate_share_url(raw_url)
+
+    assert exc_info.value.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("url", "kind", "field", "expected"),
+    [
+        ("https://y.qq.com/n/ryqq_v2/albumDetail/74672140", "album", "album_id", "74672140"),
+        ("https://y.qq.com/n/ryqq_v2/albumDetail/004PS4Jr0xVExY", "album", "album_mid", "004PS4Jr0xVExY"),
+        ("https://y.qq.com/n/yqq/album/004PS4Jr0xVExY.html", "album", "album_mid", "004PS4Jr0xVExY"),
+        (
+            "https://i2.y.qq.com/n3/other/pages/details/album.html?albumId=74672140",
+            "album",
+            "album_id",
+            "74672140",
+        ),
+        (
+            "https://i.y.qq.com/n2/m/share/details/album.html?albummid=004PS4Jr0xVExY&ADTAG=pc_v17",
+            "album",
+            "album_mid",
+            "004PS4Jr0xVExY",
+        ),
+        ("https://y.qq.com/n/ryqq_v2/songDetail/0024CcEr36Lfca", "song", "song_mid", "0024CcEr36Lfca"),
+        (
+            "https://i.y.qq.com/n2/m/share/details/song.html?songid=605003856",
+            "song",
+            "song_id",
+            "605003856",
+        ),
+    ],
+)
+def test_share_target_recognizes_album_and_song(url: str, kind: str, field: str, expected: str) -> None:
+    """测试跳转地址能认出专辑/歌曲的数字 ID 与 MID."""
+    target = parse_share_target(url)
+
+    assert target.kind == kind
+    assert getattr(target, field) == expected
+    assert target.as_payload()[field] == expected
+
+
+def test_share_target_falls_back_to_unknown() -> None:
+    """测试认不出目标的跳转地址标记为 unknown 且标识留空."""
+    target = parse_share_target("https://y.qq.com/n/ryqq_v2/singer/abc123")
+
+    assert target.kind == "unknown"
+    assert (target.album_id, target.album_mid, target.song_id, target.song_mid) == ("", "", "", "")

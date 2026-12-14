@@ -95,3 +95,45 @@ curl "http://localhost:8080/img?url=https%3A%2F%2Fy.gtimg.cn%2Fmusic%2Fphoto_new
 | 失败 | `400` 缺参或地址非法、`403` 域名不在白名单、`502`/`504` 上游异常或超时 |
 
 该接口不出现在 OpenAPI 文档里（`include_in_schema=False`），因为它不是 QQ 音乐的业务接口，只是一个给浏览器补跨域取图能力的转发。Vercel 部署（`index.py`）默认开启 CORS（`Access-Control-Allow-Origin: *`），便于浏览器端工具直接调用。
+
+## 8. 分享链接解析
+
+QQ 音乐移动端的分享链接是短码，必须跟一次 302 跳转才知道指向哪张专辑：
+
+```text
+https://c6.y.qq.com/base/fcgi-bin/u?__=M32Gfbg0RL0a
+  → i.y.qq.com/n2/m/share/details/album.html?albumId=74672140&...
+  → i2.y.qq.com/n3/other/pages/details/album.html?...&albumId=74672140&...
+```
+
+浏览器侧拿不到这一跳（`redirect: "manual"` 得到 opaque 响应、读不到 `Location`；自动跟随又要求最终页面带 CORS 头），所以由服务端代跑一次：
+
+```bash
+curl "http://localhost:8080/share?url=https%3A%2F%2Fc6.y.qq.com%2Fbase%2Ffcgi-bin%2Fu%3F__%3DM32Gfbg0RL0a"
+```
+
+```json
+{
+  "code": 0,
+  "msg": "ok",
+  "data": {
+    "url": "https://i2.y.qq.com/n3/other/pages/details/album.html?...",
+    "type": "album",
+    "album_id": "74672140",
+    "album_mid": "",
+    "song_id": "",
+    "song_mid": ""
+  }
+}
+```
+
+| 项目 | 行为 |
+| --- | --- |
+| 允许的域名 | 仅 `y.qq.com`、`c*.y.qq.com`、`i*.y.qq.com` |
+| 协议与重定向 | 仅 `https`；不交给 HTTP 客户端自动跟随，逐跳校验域名（白名单无法被 3xx 绕开），最多 4 跳 |
+| 时间预算 | 整次解析 20 秒，超过即放弃（避免顶穿调用方请求超时） |
+| `type` | `album` / `song` / `unknown`；`AlbumApi.get_detail` / `get_song` 同时接受数字 ID 与 MID |
+| 标识归属 | 纯数字落 `*_id`，其余落 `*_mid` |
+| 失败 | `400` 缺参或非 https、`403` 非 QQ 域名或在跳转中换域、`422` 缺跳转目标或跳转过多、`502`/`504` 上游异常或超时 |
+
+该接口同样不出现在 OpenAPI 文档里。

@@ -26,8 +26,9 @@ from .core.deps import WebServices
 from .core.error_mapping import HTTP_ERROR_MESSAGES as _HTTP_ERROR_MESSAGES
 from .core.error_mapping import api_exception_status_code as _base_api_exception_status_code
 from .core.image_proxy import fetch_image, resolve_image_url
-from .core.response import ErrorResponse, error_response
+from .core.response import ApiResponse, ErrorResponse, error_response, success_response
 from .core.security import apply_security_middleware, configure_security
+from .core.share_link import resolve_share_link
 from .routes import ROUTES
 from .routing.docstrings import clean_schema_description
 from .routing.router_factory import include_routes
@@ -265,5 +266,10 @@ def create_app() -> FastAPI:
             media_type=content_type,
             headers={"Cache-Control": "public, max-age=86400"},
         )
+
+    @app.get("/share", include_in_schema=False)
+    async def share_link(url: str = "") -> ApiResponse[dict[str, str]]:
+        """解析 QQ 音乐分享短链, 返回跳转后的地址与专辑/歌曲标识."""
+        return success_response((await resolve_share_link(url)).as_payload())
 
     return app

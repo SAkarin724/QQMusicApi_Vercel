@@ -53,6 +53,7 @@ def test_vercel_entrypoint_uses_writable_runtime_dir(tmp_path: Path) -> None:
     assert "/" in payload["routes"]
     assert "/openapi.json" in payload["routes"]
     assert "/img" in payload["routes"]
+    assert "/share" in payload["routes"]
     assert payload["security_enabled"] is False
     assert payload["cors_enabled"] is True
     assert payload["cors_allow_origins"] == ["*"]
